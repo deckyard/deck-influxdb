@@ -1,6 +1,3 @@
-<!-- SPDX-License-Identifier: LGPL-3.0-only -->
-<!-- SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev> -->
-
 # Design
 
 ## Scope
@@ -28,10 +25,10 @@ It is deliberately not an administration client:
 
 ## Decisions
 
-- **A deck, not a bundled module.** A client for one vendor's database
-  belongs in the deck ecosystem. The deck is one of the bundled modules that
-  `jennifer` moves out (M30.1 in its milestones, formerly M28.32) and keeps
-  the module's surface, so migrating changes only the import.
+- **A deck, not a bundled module.** A client for one vendor's database belongs
+  in the deck ecosystem. It replaces the bundled `influxdb` module, removed in
+  0.28.0, and keeps the module's surface, so migrating changes only the
+  import.
 - **One `Client`, a `Version` discriminator.** `client` / `clientWith` make a
   1.x client, `client2` a 2.x one; `write` dispatches on `version`. The line
   protocol is the same for every generation, so the `Point` builders and
@@ -56,7 +53,8 @@ It is deliberately not an administration client:
   nanoseconds and `atTime` a `time.Time`.
 - **Query cells are strings.** An InfluxQL result is a `Result` of `Series`
   whose rows are `list of list of string`: `time` as its RFC 3339 text,
-  numbers in their shortest form, booleans as `"true"` / `"false"`, `null` as
+  integers with all their digits, floats in
+  their shortest form, booleans as `"true"` / `"false"`, `null` as
   `""`. A typed cell union would cost every caller a match; a caller converts
   the columns it knows are numeric.
 - **The statement goes in the body.** `query` POSTs `q=...` form-encoded
@@ -78,18 +76,16 @@ was none) and `code` a 2.x error's `code` (`unauthorized`, `not found`,
   or `request failed with HTTP <status>` when the body has neither;
 - an error reported inside a `200` InfluxQL result (top level or per
   statement, `status` 0);
-- a `200` query answer that is not JSON;
+- a `200` query answer that is not JSON, or not of the shape `/query` answers
+  with;
 - the point checks above, and a transport failure that is none of the
   generic kinds (malformed HTTP framing, a bad URL).
 
-The generic kinds pass through unchanged, as the bundled module, which never
-wrapped transport failures, does: a socket failure (refused, reset, failed
+The generic kinds pass through unchanged: a socket failure (refused, reset, failed
 lookup, TLS) is `http`'s `net.NetError` (kind `"net"`, with `op`, `reason`,
 `sent` and `replied`), a reached cap or a query reply past `json`'s decoding
 caps is `"limit"`, a deadline `"timeout"`, an answer cut short `"closed"`,
-a cancelled task `"cancelled"`. On interpreters without transport error
-kinds (M28.65) a socket failure arrives as kind `"runtime"` and is wrapped as
-an `InfluxdbError`.
+a cancelled task `"cancelled"`.
 
 ## Security and limits
 
@@ -124,8 +120,8 @@ auth and body as InfluxDB would. A refused connection is shown to arrive as
 a `net.NetError` with no credential in its message, and an over-deep query
 reply as kind `"limit"`.
 
-The module's 2.x and 3.x work (M23.7) was validated against an independent
-reference implementation when it was added. The tests never reach a real InfluxDB; `examples/write.j` writes and queries
+The 2.x and 3.x support (M23.7) was validated against an independent
+reference implementation. The tests never reach a real InfluxDB; `examples/write.j` writes and queries
 against a server named on its command line (default
 `http://localhost:8086`) and reports the error when none is running, so CI
 runs it offline.
@@ -139,9 +135,9 @@ runs it offline.
 
 ## Dependencies on the interpreter
 
-- The floor is `>=0.27.0`, for the UTF-8 codecs of `encoding.encode` /
-  `decode` and `strings.replicate`; the bundled module is deprecated from
-  0.26.0 (M30.1).
+- The floor is `>=0.29.0`, for declared return types (`func f(...) as T`);
+  the UTF-8 codecs of `encoding.encode` / `decode` and `strings.replicate`
+  need 0.27.0.
 - Thrown error structs are classified by kind in `testing.assertThrows` and
   accepted by lint's L104 (M28.51 / M28.50); a decoding cap is kind
   `"limit"` (M28.68); a socket failure is a `net.NetError` (M28.65).
