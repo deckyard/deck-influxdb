@@ -1,6 +1,6 @@
 [package]
 name = "@deckyard/influxdb"
-version = "0.4.0"
+version = "0.5.0"
 description = "An InfluxDB client: line-protocol writes for 1.x, 2.x and 3.x, InfluxQL and Flux queries"
 license = "LGPL-3.0-only"
 authors = ["mplx <mplx@jennifer-lang.dev>"]
@@ -16,4 +16,4 @@ manual = "https://deckyard.github.io/deck-influxdb/"
 
 # Only the default binary: `jennifer-tiny` has no `net` capability.
 [engines]
-jennifer = ">=0.27.0"
+jennifer = ">=0.29.0"

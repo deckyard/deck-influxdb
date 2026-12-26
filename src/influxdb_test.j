@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.27.0
+# pragma-jennifer-version: >=0.29.0
 #
 # influxdb_test.j - white-box tests for influxdb.j. Run with:
 #
@@ -14,6 +14,11 @@
 use testing;
 use httpd;
 use task;
+
+# aClient is a 1.x client for the helpers that redact its credentials.
+func aClient() {
+    return client("http://localhost:8086", "metrics");
+}
 
 func testLineBasic() {
     def p as Point init field(point("cpu"), "value", 0.5);
@@ -91,8 +96,10 @@ func testCellString() {
 }
 
 func testParseQuery() {
-    def body as string init '{"results":[{"statement_id":0,"series":[{"name":"cpu","tags":{"host":"a"},"columns":["time","value"],"values":[["2021-01-01T00:00:00Z",0.5],["2021-01-01T00:01:00Z",0.7]]}]}]}';
-    def r as Result init parseQuery(json.decode($body));
+    def body as string init '{"results":[{"statement_id":0,"series":[{"name":"cpu",' +
+        '"tags":{"host":"a"},"columns":["time","value"],"values":[["2021-01-01T00:00:00Z",0.5],' +
+        '["2021-01-01T00:01:00Z",0.7]]}]}]}';
+    def r as Result init parseQuery(aClient(), json.decode($body));
     testing.assertEqual(len($r.series), 1);
     testing.assertEqual($r.series[0].name, "cpu");
     testing.assertEqual($r.series[0].tags["host"], "a");
@@ -107,7 +114,7 @@ func testParseQueryError() {
     def body as string init '{"results":[{"statement_id":0,"error":"database not found: nope"}]}';
     def threw as bool init false;
     try {
-        parseQuery(json.decode($body));
+        parseQuery(aClient(), json.decode($body));
     } catch (e) {
         $threw = true;
         testing.assertEqual($e.kind, "influxdb");
@@ -117,7 +124,7 @@ func testParseQueryError() {
 
 func testParseQueryEmpty() {
     # a statement with no series (e.g. a write-style statement) yields no series
-    def r as Result init parseQuery(json.decode('{"results":[{"statement_id":0}]}'));
+    def r as Result init parseQuery(aClient(), json.decode('{"results":[{"statement_id":0}]}'));
     testing.assertEqual(len($r.series), 0);
 }
 
@@ -230,7 +237,8 @@ func fakeInflux(srv as httpd.Server) {
             httpd.respond(
                 $req,
                 200,
-                '{"results":[{"statement_id":0,"series":[{"name":"cpu","columns":["time","value"],"values":[["2021-01-01T00:00:00Z",0.64]]}]}]}');
+                '{"results":[{"statement_id":0,"series":[{"name":"cpu","columns":["time",' +
+                    '"value"],"values":[["2021-01-01T00:00:00Z",0.64]]}]}]}');
         } else {
             httpd.respond($req, 400, '{"error":"bad query"}');
         }
@@ -305,7 +313,7 @@ func testQueryFluxAgainstAServer() {
     testing.assertEqual($seen[0], "POST /api/v2/query org=acme application/vnd.flux " + $flux);
 }
 
-# --- the review's fixes ------------------------------------------------------
+# --- escaping, errors and redaction ------------------------------------------
 
 # A backslash before an escaped character, another backslash or the end of a
 # component is doubled, so a value cannot undo the escaping; a lone one stays.
@@ -353,31 +361,53 @@ func testErrorText() {
         headers: {},
         body: '{"code":"invalid","message":"unable to parse line"}'
     };
-    testing.assertEqual(errorFrom($two), "HTTP 400: unable to parse line");
+    testing.assertEqual(errorFrom(aClient(), $two), "HTTP 400: unable to parse line");
     def one as http.Response init http.Response{
         status: 404,
         statusText: "",
         headers: {},
         body: '{"error":"database not found"}'
     };
-    testing.assertEqual(errorFrom($one), "HTTP 404: database not found");
+    testing.assertEqual(errorFrom(aClient(), $one), "HTTP 404: database not found");
     def evil as http.Response init http.Response{
         status: 500,
         statusText: "",
         headers: {},
         body: '{"error":"evil\u001b[2J\r\nFAKE LOG LINE"}'
     };
-    testing.assertFalse(regex.matches('[\x00-\x08\x0A-\x1F]', errorFrom($evil)));
+    testing.assertFalse(regex.matches('[\x00-\x08\x0A-\x1F]', errorFrom(aClient(), $evil)));
     def long as http.Response init http.Response{
         status: 500,
         statusText: "",
         headers: {},
         body: '{"error":"' + strings.replicate("A", 5000) + '"}'
     };
-    testing.assertTrue(len(errorFrom($long)) < MAX_ERROR + 20);
+    testing.assertTrue(len(errorFrom(aClient(), $long)) < MAX_ERROR + 20);
     testing.assertEqual(
-        errorFrom(http.Response{status: 502, statusText: "", headers: {}, body: "<html>"}),
+        errorFrom(
+            aClient(),
+            http.Response{status: 502, statusText: "", headers: {}, body: "<html>"}),
         "request failed with HTTP 502");
+}
+
+# Basic auth ends the user name at the first colon.
+func testAUserNameWithAColonIsRefused() {
+    def set as Client init clientWith("http://h", "db", "admin", "p:w");
+    $set.user = "ad:min";
+    def refused as int init 0;
+    for (def byField in [false, true]) {
+        try {
+            if ($byField) {
+                authHeaders($set);
+            } else {
+                clientWith("http://h", "db", "ad:min", "pw");
+            }
+        } catch (e) {
+            testing.assertEqual($e.kind, "influxdb");
+            $refused = $refused + 1;
+        }
+    }
+    testing.assertEqual($refused, 2);
 }
 
 func testRedactsBasicAndShortSecrets() {
@@ -431,12 +461,16 @@ func testADecodingCapIsALimit() {
 }
 
 func topLevelError() {
-    parseQuery(json.decode('{"error":"error parsing query"}'));
+    parseQuery(aClient(), json.decode('{"error":"error parsing query"}'));
 }
 
 func testQueryParsing() {
-    def r as Result init parseQuery(json.decode(
-        '{"results":[{"series":[{"name":"cpu","tags":{"kubernetes.io/hostname":"n1","a~b":"x"},"columns":["time","v"],"values":[["t",1]]}]}]}'));
+    def r as Result init parseQuery(
+        aClient(),
+        json.decode(
+            '{"results":[{"series":[{"name":"cpu",' +
+                '"tags":{"kubernetes.io/hostname":"n1","a~b":"x"},' +
+                '"columns":["time","v"],"values":[["t",1]]}]}]}'));
     testing.assertEqual($r.series[0].tags["kubernetes.io/hostname"], "n1");
     testing.assertEqual($r.series[0].tags["a~b"], "x");
     testing.assertThrows("topLevelError", "influxdb");
@@ -475,5 +509,81 @@ func testANon2xxIsAnInfluxdbError() {
         throw Error{kind: "missed", message: "a local check"};
     } catch (e) {
         testing.assertEqual($e.status, 0);
+    }
+}
+
+# answerBody answers one request with a 200 and the given body.
+func answerBody(srv as httpd.Server, body as string) {
+    def req as httpd.Request init httpd.accept($srv);
+    httpd.respond($req, 200, $body);
+}
+
+# askFor runs a query as `c` (its url replaced) against a server answering `body`.
+func askFor(c as Client, body as string) {
+    def srv as httpd.Server init httpd.listen("127.0.0.1:0");
+    defer httpd.shutdown($srv);
+    def t as task of null init spawn {
+        answerBody($srv, $body);
+    };
+    $c.url = "http://" + httpd.address($srv);
+    def r as Result init query($c, "SELECT * FROM cpu");
+    task.wait($t);
+    return $r;
+}
+
+# InfluxDB writes a uint64 field, and a whole float under 1e21, as an integer
+# that may not fit an int.
+func testAnIntegerPastInt64KeepsItsDigits() {
+    def r as Result init askFor(
+        aClient(),
+        '{"results":[{"series":[{"name":"m","columns":["time","v","w"],' +
+            '"values":[["t",18446744073709551615,-10000000000000000000]]}]}]}');
+    testing.assertEqual(
+        $r.series[0].values,
+        [["t", "18446744073709551615", "-10000000000000000000"]]);
+}
+
+func testAMalformedQueryAnswerIsAnInfluxdbError() {
+    for (def body in [
+        '[]',
+        '{"results":5}',
+        '{"results":[{"series":{}}]}',
+        '{"results":[{"series":[{"tags":[]}]}]}',
+        '{"results":[{"series":[{"name":1}]}]}',
+        '{"results":[{"series":[{"columns":[1]}]}]}',
+        '{"results":[{"series":[{"values":[7]}]}]}'
+    ]) {
+        try {
+            askFor(aClient(), $body);
+            throw Error{kind: "missed", message: $body};
+        } catch (e) {
+            testing.assertEqual($e.kind, "influxdb");
+            testing.assertContains($e.message, "malformed response");
+        }
+    }
+}
+
+# A credential at the cut is redacted as a whole, not left as its first half,
+# and one in a 200 error is redacted too.
+func testNoPartOfACredentialIsLeft() {
+    def c as Client init client2("http://localhost:8086", "org", "bucket", "sekret-token-123");
+    def echo as string init strings.replicate("x", MAX_ERROR - 8) + "sekret-token-123";
+    try {
+        failResponse(
+            $c,
+            http.Response{
+                status: 400,
+                statusText: "",
+                headers: {},
+                body: json.encode({"message": $echo})
+            });
+    } catch (e) {
+        testing.assertFalse(strings.contains($e.message, "sekret"));
+    }
+    try {
+        askFor($c, '{"results":[{"error":"bad sekret-token-123"}]}');
+        throw Error{kind: "missed", message: "a statement error"};
+    } catch (e) {
+        testing.assertEqual($e.message, "influxdb: bad <redacted>");
     }
 }

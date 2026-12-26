@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.27.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * An InfluxDB client over `http` for both major API generations: write
@@ -37,7 +37,8 @@
  * influxdb.write($db, [$p]);
  * def r as influxdb.Result init influxdb.query($db, "SELECT last(\"value\") FROM cpu");
  * # or a 2.x client:
- * def db2 as influxdb.Client init influxdb.client2("http://localhost:8086", "myorg", "mybucket", "mytoken");
+ * def db2 as influxdb.Client init
+ *     influxdb.client2("http://localhost:8086", "myorg", "mybucket", "mytoken");
  * influxdb.write($db2, [$p]);
  * def csv as string init influxdb.queryFlux($db2, "from(bucket:\"mybucket\") |> range(start:-1h)");
  */
@@ -135,9 +136,12 @@ export def struct Result {
  * A failed InfluxDB operation. Every error of kind `"influxdb"` is one, so its
  * fields are safe to read once the kind matches.
  * @field kind {string} always `"influxdb"`
- * @field message {string} `influxdb: ` and the server's error, or what went wrong; a 2.x token is redacted
- * @field status {int} the HTTP status of the server's answer (401, 404, 413, 422, 429, ...); 0 when there was none
- * @field code {string} an InfluxDB 2.x error's `code` (`unauthorized`, `not found`, `invalid`, `too many requests`, ...); "" when the answer had none
+ * @field message {string} `influxdb: ` and the server's error, or what went wrong; a 2.x token is
+ *   redacted
+ * @field status {int} the HTTP status of the server's answer (401, 404, 413, 422, 429, ...); 0 when
+ *   there was none
+ * @field code {string} an InfluxDB 2.x error's `code` (`unauthorized`, `not found`, `invalid`,
+ *   `too many requests`, ...); "" when the answer had none
  * @example
  * try {
  *     influxdb.write($c, $points);
@@ -174,7 +178,7 @@ func failResponse(c as Client, resp as http.Response) {
     }
     throw InfluxdbError{
         kind: "influxdb",
-        message: "influxdb: " + redact($c, errorFrom($resp)),
+        message: "influxdb: " + errorFrom($c, $resp),
         status: $resp.status,
         code: $code
     };
@@ -188,7 +192,7 @@ func failResponse(c as Client, resp as http.Response) {
  * @param db {string} the database name
  * @return {Client} a ready client
  */
-export func client(url as string, db as string) {
+export func client(url as string, db as string) as Client {
     return clientWith($url, $db, "", "");
 }
 
@@ -196,11 +200,13 @@ export func client(url as string, db as string) {
  * Open a 1.x client with HTTP Basic-auth credentials.
  * @param url {string} the base URL
  * @param db {string} the database name
- * @param user {string} the username
+ * @param user {string} the username, without a colon (Basic auth cannot carry one)
  * @param password {string} the password
  * @return {Client} a ready client
+ * @throws {InfluxdbError} kind "influxdb" on a user name with a colon
  */
-export func clientWith(url as string, db as string, user as string, password as string) {
+export func clientWith(url as string, db as string, user as string, password as string) as Client {
+    checkUser($user);
     return Client{
         url: $url,
         version: Version.V1,
@@ -223,7 +229,7 @@ export func clientWith(url as string, db as string, user as string, password as 
  * @param token {string} the API token (sent as `Authorization: Token <token>`)
  * @return {Client} a ready 2.x client
  */
-export func client2(url as string, org as string, bucket as string, token as string) {
+export func client2(url as string, org as string, bucket as string, token as string) as Client {
     return Client{
         url: $url,
         version: Version.V2,
@@ -306,7 +312,7 @@ func fieldKey(key as string) {
  * @param measurement {string} the measurement name
  * @return {Point} a fresh point
  */
-export func point(measurement as string) {
+export func point(measurement as string) as Point {
     def tags as list of string init [];
     def fields as list of string init [];
     return Point{
@@ -325,7 +331,7 @@ export func point(measurement as string) {
  * @param value {string} the tag value
  * @return {Point} a point with the tag added
  */
-export func tag(p as Point, key as string, value as string) {
+export func tag(p as Point, key as string, value as string) as Point {
     if ($key == "") {
         fail("a tag key must not be empty");
     }
@@ -346,7 +352,7 @@ export func tag(p as Point, key as string, value as string) {
  * @param value {float} the field value
  * @return {Point} a point with the field added
  */
-export func field(p as Point, key as string, value as float) {
+export func field(p as Point, key as string, value as float) as Point {
     def out as Point init $p;
     $out.fields[] = fieldKey($key) + "={$value}";
     return $out;
@@ -360,7 +366,7 @@ export func field(p as Point, key as string, value as float) {
  * @param value {int} the field value
  * @return {Point} a point with the field added
  */
-export func intField(p as Point, key as string, value as int) {
+export func intField(p as Point, key as string, value as int) as Point {
     def out as Point init $p;
     $out.fields[] = fieldKey($key) + "={$value}i";
     return $out;
@@ -373,7 +379,7 @@ export func intField(p as Point, key as string, value as int) {
  * @param value {string} the field value
  * @return {Point} a point with the field added
  */
-export func stringField(p as Point, key as string, value as string) {
+export func stringField(p as Point, key as string, value as string) as Point {
     def out as Point init $p;
     $out.fields[] = fieldKey($key) + "=" + escapeStringField($value);
     return $out;
@@ -386,7 +392,7 @@ export func stringField(p as Point, key as string, value as string) {
  * @param value {bool} the field value
  * @return {Point} a point with the field added
  */
-export func boolField(p as Point, key as string, value as bool) {
+export func boolField(p as Point, key as string, value as bool) as Point {
     def out as Point init $p;
     def rendered as string init "false";
     if ($value) {
@@ -403,7 +409,7 @@ export func boolField(p as Point, key as string, value as bool) {
  * @param unixNanos {int} the timestamp in nanoseconds
  * @return {Point} a timestamped point
  */
-export func at(p as Point, unixNanos as int) {
+export func at(p as Point, unixNanos as int) as Point {
     def out as Point init $p;
     $out.timestamp = $unixNanos;
     $out.timed = true;
@@ -416,7 +422,7 @@ export func at(p as Point, unixNanos as int) {
  * @param t {time.Time} the timestamp
  * @return {Point} a timestamped point
  */
-export func atTime(p as Point, t as time.Time) {
+export func atTime(p as Point, t as time.Time) as Point {
     return at($p, time.unixNanos($t));
 }
 
@@ -424,9 +430,10 @@ export func atTime(p as Point, t as time.Time) {
  * Render a point to one line-protocol line.
  * @param p {Point} the point
  * @return {string} the line-protocol line
- * @throws {InfluxdbError} kind "influxdb" if the point has no fields, its measurement is empty or starts with `#` (a comment line, dropped by the server), or a component holds a newline
+ * @throws {InfluxdbError} kind "influxdb" if the point has no fields, its measurement is empty or
+ *   starts with `#` (a comment line, dropped by the server), or a component holds a newline
  */
-export func line(p as Point) {
+export func line(p as Point) as string {
     if ($p.measurement == "" or strings.startsWith($p.measurement, "#")) {
         fail("a measurement must not be empty or start with #");
     }
@@ -447,7 +454,8 @@ export func line(p as Point) {
     # breaking every point in the write.
     if (strings.contains($out, "\n") or strings.contains($out, "\r")) {
         fail("point \"" + clean($p.measurement) +
-            "\" contains a newline in a measurement / tag / field value (not representable in line protocol)");
+            "\" contains a newline in a measurement / tag / field value (not representable in " +
+            "line protocol)");
     }
     return $out;
 }
@@ -473,10 +481,19 @@ def struct Req {
     body as string
 };
 
+# checkUser refuses a colon in a user name: Basic auth splits the credentials at
+# the first one, so the server would read another name and password.
+func checkUser(user as string) {
+    if (strings.contains($user, ":")) {
+        fail("a user name must not contain ':'");
+    }
+}
+
 # authHeaders builds the auth header map for a client: Basic auth from
 # user/password for a 1.x client (empty when no username), a `Token` header for
 # a 2.x client (empty when no token).
 func authHeaders(c as Client) {
+    checkUser($c.user);
     def h as map of string to string init {};
     match ($c.version) {
         when V1 {
@@ -527,6 +544,12 @@ func clean(text as string) {
     return $flat;
 }
 
+# serverText is clean over redact: redacted first, so a credential that the
+# cut would split is gone as a whole.
+func serverText(c as Client, text as string) {
+    return clean(redact($c, $text));
+}
+
 # The generic error kinds `send` passes on as they are: a socket failure is
 # `http`'s net.NetError (kind "net"), a reached cap "limit", a deadline
 # "timeout", a connection closed mid-answer "closed", a cancelled task
@@ -545,7 +568,7 @@ func send(c as Client, req as Req) {
         if (lists.contains(GENERIC_KINDS, $e.kind) and redact($c, $e.message) == $e.message) {
             throw $e;
         }
-        fail(redact($c, clean($e.message)));
+        fail(serverText($c, $e.message));
     }
 }
 
@@ -595,15 +618,15 @@ func buildFlux(c as Client, flux as string) {
 
 # errorFrom extracts a server error message from a failed response: 1.x's
 # `{"error": ...}`, 2.x's `{"code": ..., "message": ...}`, else the status
-# alone. The text is cleaned and capped; the status leads.
-func errorFrom(resp as http.Response) {
+# alone. The text is redacted, cleaned and capped; the status leads.
+func errorFrom(c as Client, resp as http.Response) {
     def status as string init "HTTP {$resp.status}";
     if (len($resp.body) > 0) {
         try {
             def n as json.Value init json.decode($resp.body);
             for (def ptr in ["/error", "/message"]) {
                 if (json.has($n, $ptr) and json.typeOf($n, $ptr) == "string") {
-                    return $status + ": " + clean(json.asString($n, $ptr));
+                    return $status + ": " + serverText($c, json.asString($n, $ptr));
                 }
             }
         } catch (e) { # lint-disable: L103
@@ -624,9 +647,9 @@ func errorFrom(resp as http.Response) {
  * @param points {list of Point} the points to write
  * @throws {InfluxdbError} kind "influxdb" on a non-2xx response (2.x token redacted)
  */
-export func write(c as Client, points as list of Point) {
+export func write(c as Client, points as list of Point) as null {
     if (len($points) == 0) {
-        return null;
+        return;
     }
     # Collect the lines and join once: an accumulating `+` over the batch would
     # be O(N^2) in the body size, and batch writes are the hot path.
@@ -640,12 +663,14 @@ export func write(c as Client, points as list of Point) {
     if ($resp.status >= 300) {
         failResponse($c, $resp);
     }
-    return null;
+    return;
 }
 
 # --- query (exported) -------------------------------------------------------
 
-# cellString stringifies one JSON scalar cell (null -> "").
+# cellString stringifies one JSON scalar cell (null -> ""). An integer keeps
+# its digits: a uint64 field, or a float the server writes without an
+# exponent, may not fit an int.
 func cellString(node as json.Value, ptr as string) {
     def t as string init json.typeOf($node, $ptr);
     match ($t) {
@@ -654,20 +679,31 @@ func cellString(node as json.Value, ptr as string) {
             return "true";
         }
         return "false"; }
-        when "int" { return convert.toString(json.asInt($node, $ptr)); }
+        when "int" { return json.encode(json.get($node, $ptr)); }
         when "float" { return convert.toString(json.asFloat($node, $ptr)); }
         else { return ""; } # null and anything else -> ""
+    }
+}
+
+# expect refuses a query answer whose value at `ptr` is not of the type
+# `/query` answers with.
+func expect(node as json.Value, ptr as string, kind as string) {
+    if (json.typeOf($node, $ptr) != $kind) {
+        fail("malformed response from the query endpoint: " + $ptr + " is not a " + $kind);
     }
 }
 
 # parseSeries reads one series object at `base` into a Series.
 func parseSeries(node as json.Value, base as string) {
     def name as string init "";
+    expect($node, $base, "map");
     if (json.has($node, $base + "/name")) {
+        expect($node, $base + "/name", "string");
         $name = json.asString($node, $base + "/name");
     }
     def tags as map of string to string init {};
     if (json.has($node, $base + "/tags")) {
+        expect($node, $base + "/tags", "map");
         def keys as list of string init json.keys($node, $base + "/tags");
         for (def k in $keys) {
             # A key is a pointer segment: "~" and "/" escaped (RFC 6901), so
@@ -678,19 +714,23 @@ func parseSeries(node as json.Value, base as string) {
     }
     def columns as list of string init [];
     if (json.has($node, $base + "/columns")) {
+        expect($node, $base + "/columns", "list");
         def nc as int init json.length($node, $base + "/columns");
         def c as int init 0;
         while ($c < $nc) {
+            expect($node, $base + "/columns/{$c}", "string");
             $columns[] = json.asString($node, $base + "/columns/{$c}");
             $c = $c + 1;
         }
     }
     def values as list of list of string init [];
     if (json.has($node, $base + "/values")) {
+        expect($node, $base + "/values", "list");
         def nrows as int init json.length($node, $base + "/values");
         def r as int init 0;
         while ($r < $nrows) {
             def rowptr as string init $base + "/values/{$r}";
+            expect($node, $rowptr, "list");
             def ncols as int init json.length($node, $rowptr);
             def row as list of string init [];
             def cc as int init 0;
@@ -707,22 +747,25 @@ func parseSeries(node as json.Value, base as string) {
 
 # parseQuery turns a decoded `/query` response into a Result, throwing on a
 # per-statement error.
-func parseQuery(node as json.Value) {
+func parseQuery(c as Client, node as json.Value) {
     def series as list of Series init [];
+    expect($node, "", "map");
     if (json.has($node, "/error")) {
-        fail(clean(cellString($node, "/error")));
+        fail(serverText($c, cellString($node, "/error")));
     }
     if (not json.has($node, "/results")) {
         return Result{series: $series};
     }
+    expect($node, "/results", "list");
     def nres as int init json.length($node, "/results");
     def i as int init 0;
     while ($i < $nres) {
         def rbase as string init "/results/{$i}";
         if (json.has($node, $rbase + "/error")) {
-            fail(clean(cellString($node, $rbase + "/error")));
+            fail(serverText($c, cellString($node, $rbase + "/error")));
         }
         if (json.has($node, $rbase + "/series")) {
+            expect($node, $rbase + "/series", "list");
             def nser as int init json.length($node, $rbase + "/series");
             def j as int init 0;
             while ($j < $nser) {
@@ -743,7 +786,7 @@ func parseQuery(node as json.Value) {
  * @return {Result} the parsed series
  * @throws {InfluxdbError} kind "influxdb" on a request failure or a query error
  */
-export func query(c as Client, influxql as string) {
+export func query(c as Client, influxql as string) as Result {
     def req as Req init buildQuery($c, $influxql);
     def resp as http.Response init send($c, $req);
     if ($resp.status >= 300) {
@@ -759,7 +802,7 @@ export func query(c as Client, influxql as string) {
         }
         fail(redact($c, "non-JSON response from the query endpoint"));
     }
-    return parseQuery($node);
+    return parseQuery($c, $node);
 }
 
 /**
@@ -773,7 +816,7 @@ export func query(c as Client, influxql as string) {
  * @return {string} the annotated-CSV response body
  * @throws {InfluxdbError} kind "influxdb" on a non-2xx response (token redacted)
  */
-export func queryFlux(c as Client, flux as string) {
+export func queryFlux(c as Client, flux as string) as string {
     def req as Req init buildFlux($c, $flux);
     def resp as http.Response init send($c, $req);
     if ($resp.status >= 300) {
