@@ -1,6 +1,3 @@
-<!-- SPDX-License-Identifier: LGPL-3.0-only -->
-<!-- SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev> -->
-
 # influxdb cheatsheet
 
 Every export of `@deckyard/influxdb`. The guide is [the introduction](index.md).
