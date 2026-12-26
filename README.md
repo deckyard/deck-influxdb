@@ -9,15 +9,14 @@ A [Jennifer](https://jennifer-lang.dev/) deck for
 them, and query them back: InfluxDB 1.x with InfluxQL™, 2.x with token auth
 and Flux™, and 3.x with 2.x writes and InfluxQL queries.
 
-It was Jennifer's bundled `influxdb.j` module until 0.27; the surface is the same,
-so moving over changes only the import:
+This deck is part of [Deckyard](https://github.com/deckyard), community decks for [Jennifer](https://jennifer-lang.dev/).
+
+It replaces Jennifer's bundled `influxdb.j` module, removed in 0.28.0; the
+surface is the same, so moving over changes only the import:
 
 ```jennifer
 import "@deckyard/influxdb/" as influxdb;   # was: import "influxdb.j" as influxdb;
 ```
-
-Up to 0.3.0 this deck was `@jennifer/influxdb`. To switch, change the `[decks]`
-entry to `"@deckyard/influxdb" = "^0.4.0"` and the imports to `"@deckyard/influxdb/"`.
 
 **[Documentation](https://deckyard.github.io/deck-influxdb/)**
 
@@ -42,7 +41,7 @@ influxdb.write($c, [$p]);
 
 ## Requirements
 
-Jennifer 0.27.0 or newer, the default `jennifer` binary (`net`), not
+Jennifer 0.29.0 or newer, the default `jennifer` binary (`net`), not
 `jennifer-tiny`.
 
 ## Development
